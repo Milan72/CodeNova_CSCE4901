@@ -338,7 +338,8 @@ without exception text, tracebacks, request data, or credentials. Validation
 errors omit submitted values. Keep request/header/body/query logging disabled in
 reverse proxies, hosting tools, and clients as well; do not enable SQL echo/debug
 or tracing that records sensitive data. Prescriptions, billing, clinical
-encounters, and frontend changes remain outside the implemented milestones.
+encounters, and frontend feature screens remain planned. The frontend foundation
+is documented below.
 
 ## Appointment Scheduling — Milestone 5
 
@@ -494,3 +495,23 @@ conflicting bookings/reschedules, lock timeout handling, permissions, filters,
 UTC round trips, foreign keys, and migration upgrade/downgrade/data preservation.
 No test connects to the development database. The temporary directory printed
 by `echo "$migration_dir"` can be removed after reviewing migration results.
+
+## Frontend Foundation — React, TypeScript, and Vite
+
+`frontend/` contains a minimal startup screen and reserved feature directories
+for future authentication, patients, and appointments work. Existing Figma designs
+remain the UI reference; no feature screens are implemented yet.
+
+With Node.js 22.13+ (22.x) or 24+ and npm available, run from the repository root:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open <http://127.0.0.1:5173>. Vite proxies `/api` to FastAPI at
+`http://127.0.0.1:8000`; start the backend separately using the instructions above.
+Run `npm run check` and `npm run build` from `frontend/` to verify the foundation.
+See [frontend/README.md](frontend/README.md) for structure, proxy verification,
+and development details.
