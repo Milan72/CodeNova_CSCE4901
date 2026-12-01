@@ -338,7 +338,7 @@ without exception text, tracebacks, request data, or credentials. Validation
 errors omit submitted values. Keep request/header/body/query logging disabled in
 reverse proxies, hosting tools, and clients as well; do not enable SQL echo/debug
 or tracing that records sensitive data. Prescriptions, billing, clinical
-encounters, and frontend feature screens remain planned. The frontend foundation
+encounters, and patient/appointment frontend screens remain planned. The frontend
 is documented below.
 
 ## Appointment Scheduling — Milestone 5
@@ -496,13 +496,15 @@ UTC round trips, foreign keys, and migration upgrade/downgrade/data preservation
 No test connects to the development database. The temporary directory printed
 by `echo "$migration_dir"` can be removed after reviewing migration results.
 
-## Frontend Foundation — React, TypeScript, and Vite
+## Frontend — React, TypeScript, and Vite
 
-`frontend/` contains a minimal startup screen and reserved feature directories
-for future authentication, patients, and appointments work. Existing Figma designs
-remain the UI reference; no feature screens are implemented yet.
+`frontend/` preserves the React/TypeScript/Vite foundation and now implements the
+S01 login layout from page 7 of the provided design PDF. Login calls FastAPI and
+verifies `/api/auth/me` before showing an authenticated placeholder. Tokens stay
+in memory; role-selection cards never grant permissions. Patient, appointment,
+and full dashboard screens remain planned.
 
-With Node.js 22.13+ (22.x) or 24+ and npm available, run from the repository root:
+With Node.js 22.13+ (22.x), 24.x, or 26+ and npm available, run from the repository root:
 
 ```bash
 cd frontend
@@ -512,6 +514,6 @@ npm run dev
 
 Open <http://127.0.0.1:5173>. Vite proxies `/api` to FastAPI at
 `http://127.0.0.1:8000`; start the backend separately using the instructions above.
-Run `npm run check` and `npm run build` from `frontend/` to verify the foundation.
+Run `npm run check`, `npm test`, and `npm run build` from `frontend/` to verify the frontend.
 See [frontend/README.md](frontend/README.md) for structure, proxy verification,
 and development details.
