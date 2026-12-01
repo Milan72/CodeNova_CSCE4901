@@ -45,13 +45,18 @@ def test_empty_baseline_migration(database):
 def test_fresh_database_migrations(database):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(config, "head")
-    assert inspect(database.engine).get_table_names() == ["alembic_version", "patients", "users"]
+    assert inspect(database.engine).get_table_names() == [
+        "alembic_version", "appointments", "patients", "users"
+    ]
     with database.engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0003"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
         assert connection.scalar(text("SELECT COUNT(*) FROM users")) == 0
         assert connection.scalar(text("SELECT COUNT(*) FROM patients")) == 0
+        assert connection.scalar(text("SELECT COUNT(*) FROM appointments")) == 0
     command.check(config)
 
+    command.downgrade(config, "0003")
+    assert inspect(database.engine).get_table_names() == ["alembic_version", "patients", "users"]
     command.downgrade(config, "0002")
     assert inspect(database.engine).get_table_names() == ["alembic_version", "users"]
     command.downgrade(config, "0001")

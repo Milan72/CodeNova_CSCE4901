@@ -31,7 +31,7 @@ class PrivateHTTPMiddleware:
             nonlocal response_started
             if message["type"] == "http.response.start":
                 response_started = True
-                if scope["path"].startswith("/api/patients"):
+                if scope["path"].startswith(("/api/patients", "/api/appointments")):
                     MutableHeaders(scope=message)["Cache-Control"] = "no-store"
             await send(message)
 

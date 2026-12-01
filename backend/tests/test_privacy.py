@@ -43,3 +43,50 @@ async def test_unexpected_error_does_not_log_patient_or_authentication_data(
         assert value not in caplog.text
         assert value not in response.text
     assert all(record.exc_info is None for record in caplog.records)
+
+
+async def test_appointment_errors_do_not_expose_reason_or_token(
+    client, headers_for, appointment_payload, monkeypatch, caplog,
+):
+    headers = headers_for()
+    marker = "synthetic-private-appointment-marker"
+    appointment_payload["reason"] = marker
+
+    def fail_with_sensitive_error(*args):
+        raise RuntimeError(f"{marker} {headers['Authorization']}")
+
+    monkeypatch.setattr("app.appointments.validate_slot", fail_with_sensitive_error)
+    with caplog.at_level(logging.ERROR, logger="app.privacy"):
+        response = await client.post("/api/appointments", headers=headers, json=appointment_payload)
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error"}
+    assert response.headers["cache-control"] == "no-store"
+    assert "sensitive error details suppressed" in caplog.text
+    for value in (marker, headers["Authorization"], appointment_payload["patient_id"]):
+        assert value not in response.text
+        assert value not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+async def test_appointment_validation_does_not_echo_sensitive_input(client, headers_for, appointment_payload):
+    marker = "synthetic-private-appointment-marker"
+    appointment_payload["reason"] = marker + "\ninvalid"
+    response = await client.post("/api/appointments", headers=headers_for(), json=appointment_payload)
+    assert response.status_code == 422
+    assert marker not in response.text
+    assert appointment_payload["patient_id"] not in response.text
+    assert response.headers["cache-control"] == "no-store"
+
+
+async def test_appointment_uuid_collision_is_safe(
+    client, headers_for, appointment_factory, appointment_payload, monkeypatch,
+):
+    existing = appointment_factory()
+    monkeypatch.setattr("app.appointments.uuid4", lambda: existing.appointment_id)
+    response = await client.post("/api/appointments", headers=headers_for(), json=appointment_payload | {
+        "start_time": "2030-01-03T15:00:00Z", "end_time": "2030-01-03T15:30:00Z",
+    })
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Appointment could not be saved"}
+    response = await client.get(f"/api/appointments/{existing.appointment_id}", headers=headers_for())
+    assert response.json()["start_time"] == "2030-01-02T15:00:00Z"

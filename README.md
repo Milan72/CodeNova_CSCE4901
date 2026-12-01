@@ -37,7 +37,8 @@ Sprint 0 - Requirements Gathering
 The sections above preserve the initial project planning information. Milestone 1
 introduced a minimal FastAPI backend with one health endpoint. Milestone 2 added
 database infrastructure; Milestone 3 added authentication and role-based access.
-Milestone 4 adds patient demographics and a restricted patient directory.
+Milestone 4 added patient demographics and a restricted patient directory.
+Milestone 5 adds appointment scheduling with conflict prevention and scoped access.
 Other application features remain planned.
 
 ### Local setup (macOS)
@@ -140,8 +141,9 @@ python -m alembic current
 ```
 
 The initial empty baseline is revision `0001`. Milestone 3 added revision `0002`
-for `users`; Milestone 4 adds revision `0003` for `patients`. `current` should now
-show `0003 (head)`. Migrations do not seed accounts or patient records. Alembic
+for `users`; Milestone 4 added revision `0003` for `patients`, and Milestone 5 adds
+revision `0004` for `appointments`. `current` should now show `0004 (head)`.
+Migrations do not seed accounts, patient records, or appointments. Alembic
 uses the same engine configuration and `Base.metadata` as the app; schema changes
 are managed through migration files, not `create_all()`.
 
@@ -335,5 +337,160 @@ Unexpected request failures return a generic 500 and log only a fixed message,
 without exception text, tracebacks, request data, or credentials. Validation
 errors omit submitted values. Keep request/header/body/query logging disabled in
 reverse proxies, hosting tools, and clients as well; do not enable SQL echo/debug
-or tracing that records sensitive data. Appointments, prescriptions, billing,
-clinical encounters, and frontend changes are not included.
+or tracing that records sensitive data. Prescriptions, billing, clinical
+encounters, and frontend changes remain outside the implemented milestones.
+
+## Appointment Scheduling — Milestone 5
+
+Apply revision `0004` with `python -m alembic upgrade head` before starting the
+server. Earlier migrations are unchanged. No new packages or environment
+variables are required; use the existing `DATABASE_URL`, `JWT_SECRET`, `.venv`,
+and startup commands above. Appointment scheduling currently requires SQLite.
+
+### Appointment API and permissions
+
+All endpoints require `Authorization: Bearer <access_token>`.
+
+| Endpoint | Purpose | Success |
+| --- | --- | --- |
+| `POST /api/appointments` | Schedule an appointment with a server-generated UUIDv4 | 201, appointment and `Location` header |
+| `GET /api/appointments` | Filter and paginate visible appointments | 200, `items`, `total`, `limit`, `offset` |
+| `GET /api/appointments/{appointment_id}` | Retrieve a visible appointment | 200, appointment |
+| `PATCH /api/appointments/{appointment_id}` | Reschedule, reassign, change reason, or mark completed | 200, updated appointment |
+| `POST /api/appointments/{appointment_id}/cancel` | Cancel a scheduled appointment | 200, cancelled appointment |
+
+| Role | Create | List/retrieve | Update/cancel |
+| --- | --- | --- | --- |
+| `administrator` | Yes | All | Yes |
+| `clinic_staff` | Yes | All | Yes |
+| `physician` | No | Assigned to their own user ID only | No |
+| `patient` | No | No | No |
+
+Physician restrictions apply before counting and pagination. A physician querying
+another physician's ID receives 403; retrieving an appointment outside their scope
+returns 404 to avoid revealing its existence. Patient self-service remains disabled
+until secure user-to-patient account linking exists.
+
+### Fields, statuses, and conflict rules
+
+- Required creation fields: `patient_id` (existing patient UUIDv4), `physician_id`
+  (positive integer ID of an existing, active physician user), `start_time`, and
+  `end_time`. Unknown related records return 404; inactive or non-physician
+  assignments return 422. Foreign keys also prevent orphaned appointments.
+- Times must be ISO 8601 datetimes with explicit offsets, such as
+  `2030-01-02T09:00:00-06:00` or `2030-01-02T15:00:00Z`. Numeric timestamps and
+  datetimes without offsets are rejected. Values are normalized to UTC for
+  storage, comparison, and responses. The end must be strictly after the start.
+  Historical dates are allowed; no physician availability calendar is implemented.
+- `reason` is optional and nullable: a trimmed, printable single-line string of
+  1–1,000 characters. Responses include only appointment fields and UTC
+  `created_at`/`updated_at`, without embedded patient demographics or account data.
+  Appointment IDs and timestamps cannot be supplied or changed by clients.
+- New appointments have status `scheduled`; an optional creation `status` must
+  be `scheduled`. Only scheduled appointments may be edited. PATCH accepts
+  `status: "completed"`; cancellation uses the dedicated endpoint (no body,
+  `{}`, or `{"status":"cancelled"}`). Cancellation is idempotent. Completed
+  appointments cannot be cancelled; cancelled/completed records cannot be reopened.
+- Only `scheduled` appointments reserve time. Any overlap for the same physician
+  **or** patient returns 409, including when rescheduling or reassigning. The
+  interval is `[start_time, end_time)`, so back-to-back slots are allowed.
+  Cancelled and completed appointments no longer block their time slots.
+- PATCH preserves omitted fields; `reason: null` clears the reason. Empty
+  patches, unknown fields, and null required fields return 422. Failed changes
+  are rolled back without altering the existing record.
+
+Each appointment write starts SQLite `BEGIN IMMEDIATE` before checking related
+records or conflicts and holds the database write lock through commit. Concurrent
+writers on the same SQLite file wait, then check the committed schedule; this
+works across connections and application workers without a process-local lock.
+The caller's active status and write role are rechecked after acquiring the lock.
+If SQLite remains busy beyond its five-second timeout, the request returns a safe
+409 asking the caller to retry. Other application/database writes also contend
+for SQLite's single writer. This guarantee applies to this API on a shared local
+SQLite file; direct SQL writes bypass the scheduling rules. A different database
+backend needs its own concurrency strategy before scheduling can be enabled.
+See [SQLite transaction behavior](https://www.sqlite.org/lang_transaction.html).
+
+Missing or invalid authentication returns 401; insufficient permissions return
+403. Authorized requests for absent appointments return 404. Invalid input returns
+422; overlaps and invalid status transitions return 409. Errors never identify the
+other patient or disclose the conflicting appointment's details. All appointment
+responses, including errors, prohibit caching and use the existing logging and
+error-sanitization protections.
+
+### Filtering and pagination
+
+Optional query parameters can be combined:
+
+| Parameter | Meaning |
+| --- | --- |
+| `date=YYYY-MM-DD` | Appointments overlapping that UTC calendar day |
+| `date_from`, `date_to` | Inclusive UTC calendar dates; either bound may be omitted |
+| `physician_id` | Assigned physician's integer user ID |
+| `patient_id` | Patient UUIDv4 |
+| `status` | `scheduled`, `cancelled`, or `completed` |
+| `limit`, `offset` | Default 20/0; limit 1–100 and offset 0–1,000,000 |
+
+Use either `date` or a date range. Reversed ranges are invalid. A cross-midnight
+appointment appears on each UTC day it overlaps; an appointment ending exactly at
+midnight does not appear on the following day. All statuses appear by default.
+Results are ordered by start time, then UUID; `total` counts only matching,
+authorized records before pagination. Empty pages return `items: []`.
+
+### Synthetic appointment examples
+
+These fictional examples require a valid administrator or clinic staff token in
+`ACCESS_TOKEN`, an existing synthetic patient ID in `PATIENT_ID`, and an active
+synthetic physician user's integer ID in `PHYSICIAN_ID`. Accounts are still created
+only in test fixtures; no development credentials or records are seeded.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/appointments \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data "{\"patient_id\":\"$PATIENT_ID\",\"physician_id\":$PHYSICIAN_ID,\"start_time\":\"2030-01-02T09:00:00-06:00\",\"end_time\":\"2030-01-02T09:30:00-06:00\",\"reason\":\"Synthetic routine visit\"}"
+
+curl --get http://127.0.0.1:8000/api/appointments \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  --data-urlencode "date_from=2030-01-01" \
+  --data-urlencode "date_to=2030-01-31" \
+  --data-urlencode "status=scheduled" \
+  --data-urlencode "physician_id=$PHYSICIAN_ID" \
+  --data-urlencode "limit=20"
+
+# Set APPOINTMENT_ID to the appointment_id returned by creation.
+curl "http://127.0.0.1:8000/api/appointments/$APPOINTMENT_ID" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+
+curl -X PATCH "http://127.0.0.1:8000/api/appointments/$APPOINTMENT_ID" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"start_time":"2030-01-03T15:00:00Z","end_time":"2030-01-03T15:30:00Z"}'
+
+curl -X POST "http://127.0.0.1:8000/api/appointments/$APPOINTMENT_ID/cancel" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+### Local verification
+
+From `backend/`, with `.venv` activated:
+
+```bash
+python -m pytest -q
+python -m pip check
+git diff --check
+
+# Verify migrations in a fresh temporary file, preserving DATABASE_URL.
+migration_dir="$(mktemp -d)"
+DATABASE_URL="sqlite:///$migration_dir/verification.db" python -m alembic upgrade head
+DATABASE_URL="sqlite:///$migration_dir/verification.db" python -m alembic current
+DATABASE_URL="sqlite:///$migration_dir/verification.db" python -m alembic check
+```
+
+The full suite includes previous health, database, authentication, security,
+patient, and privacy coverage. Appointment tests use synthetic data and migrated
+temporary SQLite files, including simultaneous requests on separate connections,
+conflicting bookings/reschedules, lock timeout handling, permissions, filters,
+UTC round trips, foreign keys, and migration upgrade/downgrade/data preservation.
+No test connects to the development database. The temporary directory printed
+by `echo "$migration_dir"` can be removed after reviewing migration results.

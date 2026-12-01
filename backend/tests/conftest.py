@@ -157,3 +157,45 @@ def headers_for(account_factory, signed_token):
         return headers[role]
 
     return make_headers
+
+
+@pytest.fixture
+def scheduling_records(patient_factory, account_factory):
+    from app.models import Role
+
+    return {
+        "patient": patient_factory(),
+        "other_patient": patient_factory(first_name="Jordan"),
+        "physician": account_factory("schedule.physician@example.com", Role.PHYSICIAN),
+        "other_physician": account_factory("other.physician@example.com", Role.PHYSICIAN),
+    }
+
+
+@pytest.fixture
+def appointment_payload(scheduling_records):
+    return {
+        "patient_id": str(scheduling_records["patient"].patient_id),
+        "physician_id": scheduling_records["physician"].id,
+        "start_time": "2030-01-02T09:00:00-06:00",
+        "end_time": "2030-01-02T09:30:00-06:00",
+        "reason": "Synthetic routine visit",
+    }
+
+
+@pytest.fixture
+def appointment_factory(migrated_database, appointment_payload):
+    from app.appointment_schemas import AppointmentCreate
+    from app.models import Appointment
+
+    def create_appointment(**changes):
+        status = changes.pop("status", "scheduled")
+        payload = AppointmentCreate(**(appointment_payload | changes)).model_dump()
+        payload["status"] = status
+        appointment = Appointment(**payload)
+        with migrated_database.SessionLocal() as session:
+            session.add(appointment)
+            session.commit()
+            session.refresh(appointment)
+        return appointment
+
+    return create_appointment
