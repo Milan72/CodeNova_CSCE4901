@@ -12,6 +12,8 @@ interface Session {
   expiresAt: number
 }
 
+export type AuthenticatedRequest = (path: `/api/${string}`, signal: AbortSignal) => Promise<Response>
+
 export function useAuth() {
   const [state, setState] = useState<AuthState>({ status: 'signed-out', message: null })
   // Private to this mounted app. Never written to browser storage, cookies, or URLs.
@@ -20,6 +22,7 @@ export function useAuth() {
   const checking = useRef<AbortController | null>(null)
   const expiryTimer = useRef<number | undefined>(undefined)
   const generation = useRef(0)
+  const requests = useRef(new Set<AbortController>())
 
   const clearSession = useCallback((message: string | null = null) => {
     generation.current += 1
@@ -28,10 +31,45 @@ export function useAuth() {
     checking.current?.abort()
     checking.current = null
     session.current = null
+    requests.current.forEach((request) => request.abort())
+    requests.current.clear()
     window.clearTimeout(expiryTimer.current)
     expiryTimer.current = undefined
     setState({ status: 'signed-out', message })
   }, [])
+
+  // Keep the bearer token private; feature components receive a read-only request function.
+  const authenticatedRequest: AuthenticatedRequest = useCallback(async (path, signal) => {
+    const current = session.current
+    if (!current || Date.now() >= current.expiresAt) {
+      clearSession(expiredMessage)
+      throw new AuthError(expiredMessage)
+    }
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) controller.abort()
+    requests.current.add(controller)
+    try {
+      const response = await fetch(path, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${current.token}` },
+        signal: controller.signal,
+        credentials: 'omit', cache: 'no-store', redirect: 'error',
+      })
+      if (controller.signal.aborted || session.current !== current) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      if (response.status === 401) {
+        clearSession(expiredMessage)
+        throw new AuthError(expiredMessage)
+      }
+      return response
+    } finally {
+      signal.removeEventListener('abort', abort)
+      requests.current.delete(controller)
+    }
+  }, [clearSession])
 
   const signIn = useCallback(async (email: string, password: string) => {
     if (pending.current) return
@@ -64,6 +102,7 @@ export function useAuth() {
   }, [clearSession])
 
   useEffect(() => {
+    const activeRequests = requests.current
     const verifySession = async () => {
       const current = session.current
       if (!current || document.visibilityState === 'hidden') return
@@ -102,9 +141,11 @@ export function useAuth() {
       pending.current = null
       checking.current = null
       session.current = null
+      activeRequests.forEach((request) => request.abort())
+      activeRequests.clear()
       window.clearTimeout(expiryTimer.current)
     }
   }, [clearSession])
 
-  return { state, signIn, logout: () => clearSession() }
+  return { state, signIn, authenticatedRequest, logout: () => clearSession() }
 }

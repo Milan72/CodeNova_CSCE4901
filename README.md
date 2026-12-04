@@ -338,7 +338,7 @@ without exception text, tracebacks, request data, or credentials. Validation
 errors omit submitted values. Keep request/header/body/query logging disabled in
 reverse proxies, hosting tools, and clients as well; do not enable SQL echo/debug
 or tracing that records sensitive data. Prescriptions, billing, clinical
-encounters, and patient/appointment frontend screens remain planned. The frontend
+encounters, and appointment frontend screens remain planned. The frontend
 is documented below.
 
 ## Appointment Scheduling — Milestone 5
@@ -501,8 +501,11 @@ by `echo "$migration_dir"` can be removed after reviewing migration results.
 `frontend/` preserves the React/TypeScript/Vite foundation and now implements the
 S01 login layout from page 7 of the provided design PDF. Login calls FastAPI and
 verifies `/api/auth/me` before showing an authenticated placeholder. Tokens stay
-in memory; role-selection cards never grant permissions. Patient, appointment,
-and full dashboard screens remain planned.
+in memory; role-selection cards never grant permissions. The S03 Patient Directory
+from page 9 is available to administrators, clinic staff, and physicians, with
+backend search and pagination. Patient accounts cannot access it. Unsupported
+clinical fields display Unavailable; registration and editing remain unimplemented.
+Appointment and full dashboard screens remain planned.
 
 With Node.js 22.13+ (22.x), 24.x, or 26+ and npm available, run from the repository root:
 

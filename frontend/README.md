@@ -1,11 +1,11 @@
 # Code Nova frontend
 
-The existing React, TypeScript, and Vite foundation now includes the **S01 login
-and role-selection screen**, connected to FastAPI authentication. The visual
-reference is page 7 of the supplied `annotated-Code_Nova_Updated_Design_Document.pdf`.
+The React, TypeScript, and Vite frontend includes the **S01 login and role-selection
+screen** and the **S03 Patient Directory**, connected to FastAPI. Visual references
+are pages 7 and 9 of the supplied `annotated-Code_Nova_Updated_Design_Document.pdf`.
 The expected `design-references/Code_Nova_Updated_Design_Document.pdf` was not in
 this checkout; the supplied Downloads copy was inspected without modifying it.
-Dashboard, patient, and appointment pages remain outside this milestone.
+The full dashboard, patient registration/editing, and appointment pages remain planned.
 
 ## Setup and development
 
@@ -92,21 +92,66 @@ it cannot directly supply a password for this form. Do not add credentials to
 frontend source or use real clinical data. Automated tests supply isolated
 synthetic accounts/responses and need neither a running backend nor credentials.
 
+## Patient Directory — Milestone 7
+
+After signing in, select **Patient Directory** on the authenticated placeholder.
+Use **Overview** in the directory sidebar to return, or **Log out** to end the
+session. Navigation stays in React memory; no routing package was added.
+
+- Administrators, clinic staff, and physicians can read the directory. Physicians
+  see a read-only label. Patient accounts have no directory navigation, and the
+  screen itself rejects that role without issuing a request. FastAPI enforces
+  authorization for every request; frontend role checks do not grant permissions.
+- The directory calls `GET /api/patients?limit=12&offset=0` with the existing
+  in-memory bearer token. Submit **Search** or press Enter to add `q` (a name or
+  full UUID, up to 201 characters). **Clear** removes the search. Phone search is
+  not supported by this backend. Search is literal, including `%` and `_`.
+- **Previous/Next** use server pagination. Rows per page can be 12, 25, or 50;
+  changing search or page size resets to the first page. Backend ordering is
+  last name, first name, then patient ID. The UI respects the offset limit of
+  1,000,000 and recovers if a page disappears after the total decreases.
+- Patient ID, name, date of birth/derived age, and phone come from the API.
+  Date-only births are formatted in UTC to avoid shifting a day. Full UUIDs are
+  shown instead of invented short identifiers. A missing phone is **Not provided**.
+- **Sex, physician assignment, last visit, and record status** are not in the
+  patient API and display **Unavailable**. Status/physician filters, sort changes,
+  global search, notifications, and unimplemented sidebar destinations are disabled.
+  **Register Patient** is disabled for administrators/staff and hidden for physicians.
+  No patient detail, registration, editing, or clinical workflow is implemented.
+- Loading and empty results are explicit. HTTP 401 clears authentication and
+  returns to login; 403 displays access denied without ending the session. Other
+  failures show safe messages with a retry button; requests time out after 15 seconds.
+  Old reads are aborted when searching, navigating away, or logging out. Late
+  responses cannot overwrite newer results or sign out a later session.
+- Patient records and search state are held only in component memory, with no
+  browser-storage writes, patient data in navigation URLs, or application logging.
+  API search text necessarily travels in the backend query string; keep access
+  logs/telemetry that capture queries disabled as described in the backend README.
+  Only needed table fields are retained from responses. Leaving the directory
+  clears its rows/search. A backend role change remounts the workspace and clears
+  displayed records. No sample patients ship in the application bundle.
+
+Preview with the existing Vite and FastAPI startup commands above. Sign in with
+an authorized synthetic account in your local test/demo database. An empty
+database produces the **No patients yet** state; this feature does not seed records.
+For a complete check, search by name/UUID, change page size, return to Overview,
+and log out. Patient accounts must not see the directory entry point.
+
 ## Structure
 
 ```text
 src/
 ├── main.tsx                  # React entry point
 ├── index.css                 # Shared baseline styling and accessibility helpers
-├── app/App.tsx               # Login/authenticated state composition
+├── app/                     # App + authenticated overview/directory navigation
 └── features/
     ├── auth/                # S01 components/styles, API client, session hook, tests
-    ├── patients/.gitkeep     # Reserved for future patient pages and logic
+    ├── patients/            # S03 directory, API boundary, scoped CSS, tests
     └── appointments/.gitkeep # Reserved for future appointment pages and logic
 ```
 
 `src/test/setup.ts` configures React Testing Library cleanup and DOM assertions.
-Patient and appointment directories remain empty. No router, dashboard, or
+The appointment directory remains empty. No router, dashboard, or
 additional runtime UI library was introduced.
 
 ## Checks and build
@@ -124,7 +169,10 @@ npm run preview     # Local bundle preview at http://127.0.0.1:4173
 Tests cover role-card isolation, all four backend roles, request contracts,
 validation, password visibility, unsupported controls, loading, safe errors,
 expiry, tab revalidation, logout, storage isolation, request cancellation, and
-late-response races. Test responses and credentials are synthetic and are not
+late-response races. Directory tests also cover all role restrictions, real query
+contracts, pagination, search, empty/loading states, 401/403, safe errors/retry,
+invalid responses, date-only formatting, and discarded stale responses.
+Test responses and credentials are synthetic and are not
 imported into the production application.
 
 From the repository root, run the existing backend regression suite:
